@@ -1,0 +1,186 @@
+---
+title: "Check for missing statements"
+format: html
+---
+
+We have a list of documents indexed by the NC public records site. 
+
+I want to know cases in which there is a plan of correction without a corresponding statement of deficiency. 
+
+
+```{r}
+#| label: setup
+
+pacman::p_load("tidyverse", "lubridate", "googlesheets4")
+
+
+sheet_url <- "https://docs.google.com/spreadsheets/d/1oAngSk_kVgkXdU811WVhYvCN2vJDSfSsthm42B0HtEI/"
+
+doc_list <- read_sheet(sheet_url, sheet = "New version 3")
+
+# read_sheet only gets the "Link to doc" text. range_read_cells returns one row
+# per cell, so read just the doc_link column (M) and pull out each hyperlink.
+doc_urls <- range_read_cells(sheet_url, range = "'New version 3'!M:M", cell_data = "full") |>
+  filter(row > 1) |>
+  transmute(
+    sheet_row = row,
+    doc_url = map_chr(cell, \(c) c$hyperlink %||% NA_character_)
+  )
+
+page_urls <- range_read_cells(sheet_url, range="'New version 3'!A:A", cell_data="full") |> 
+  filter ( row > 1) |> 
+  transmute ( sheet_row = row, 
+              page_url = map_chr(cell , \(c) c$hyperlink)
+              )
+
+
+# sheet row 2 is the first data row
+doc_list <- doc_list |>
+  mutate(sheet_row = row_number() + 1) |>
+  left_join(doc_urls, join_by ( sheet_row) ) |> 
+  left_join(page_urls, join_by ( sheet_row)) |>  
+  select ( licenseno = `license ID`, page_url, ccn = ccn_number, 
+           company = licensee, facility = dba_name, site_city, 
+           inspection_date, document_type, inspection_type, pages, doc_url) 
+
+
+
+```
+
+## Clean up document types and dates
+
+Document types include some misspellings ("Statement of Deficieny", "Statement of deficiency"), so standardize them.
+
+```{r}
+#| label: clean
+
+docs <- doc_list |>
+  janitor::clean_names() |>
+  mutate(
+    doc_type = case_when(
+      str_detect(document_type, regex("^statement of defic", ignore_case = TRUE)) ~ "SOD",
+      str_detect(document_type, regex("^plan of correction", ignore_case = TRUE)) ~ "POC",
+      .default = NA_character_
+    ),
+    inspection_date = as_date(inspection_date),
+    row_id = row_number()
+  )
+
+
+saveRDS(docs, "ncrecords/nc_pub_records_doc_index.RDS")
+count(docs, document_type, doc_type)
+
+```
+
+## Match each plan of correction to a nearby statement of deficiency
+
+For each plan of correction, look for a statement of deficiency at the same facility (license ID) within `max_days` of the inspection date. Usually they're the same day, but sometimes off by a day or two.
+
+```{r}
+#| label: match
+
+max_days <- 5
+
+# some facilities have more than one POC on the same date (separate PDFs);
+# keep one per license and date, noting how many there were
+pocs <- docs |>
+  filter(doc_type == "POC") |>
+  add_count(licenseno, inspection_date, name = "n_poc_docs") |>
+  distinct(licenseno, inspection_date, .keep_all = TRUE)
+
+sods <- docs |> filter(doc_type == "SOD")
+
+poc_matches <- pocs |>
+  select(row_id, licenseno, poc_date = inspection_date, poc_type = inspection_type) |>
+  left_join(
+    sods |>
+      select(licenseno, sod_date = inspection_date, sod_type = inspection_type) |>
+      mutate(win_start = sod_date - max_days, win_end = sod_date + max_days),
+    by = join_by(licenseno, between(poc_date, win_start, win_end))
+  ) |>
+  mutate(days_off = as.integer(poc_date - sod_date)) |>
+  select(-win_start, -win_end) |>
+  # keep the closest SOD for each POC
+  slice_min(abs(days_off), n = 1, with_ties = FALSE, by = row_id)
+
+poc_matches |>
+  mutate(match = case_when(
+    is.na(days_off) ~ "no SOD within window",
+    days_off == 0 ~ "same day",
+    .default = "off by 1+ days"
+  )) |>
+  count(match)
+
+```
+
+## Plans of correction without a statement of deficiency
+
+```{r}
+#| label: missing
+
+missing_sod <- pocs |>
+  semi_join(poc_matches |> filter(is.na(days_off)), by = "row_id") |>
+  select(-row_id, -doc_type) |>
+  arrange(licenseno, inspection_date)
+
+nrow(missing_sod)
+
+missing_sod
+
+# near-matches worth eyeballing: SOD found, but not on the same day
+near_matches <- pocs |>
+  inner_join(poc_matches |> filter(days_off != 0) |> select(row_id, sod_date, sod_type, days_off),
+             by = "row_id") |>
+  select(-row_id, -doc_type) |>
+  arrange(license_id, inspection_date)
+
+near_matches
+
+```
+
+## Flag likely date errors: same page count as a nearby statement of deficiency
+
+Some unmatched POCs look like the date was entered wrong. For example, 34G166 has a 21-page POC dated 2025-07-16 and a 21-page SOD dated 2025-08-13. The POC document itself says 8/13. For each unmatched POC, look for an SOD at the same facility within `pages_window` days that has the same page count, and keep the closest one.
+
+`sod_has_poc` shows whether that SOD already has its own matched POC. It's informational only: in the 34G166 example, the 8/13 SOD also has a 22-page POC dated 8/13.
+
+```{r}
+#| label: page-match
+
+pages_window <- 60
+
+# SODs that already have a POC matched to them within max_days
+sods_with_poc <- poc_matches |>
+  filter(!is.na(days_off)) |>
+  distinct(license_id, sod_date)
+
+page_matches <- missing_sod |>
+  select(license_id, poc_date = inspection_date, pages) |>
+  inner_join(
+    sods |>
+      select(license_id, sod_date = inspection_date, pages, sod_type = inspection_type,
+             sod_url = doc_url) |>
+      mutate(win_start = sod_date - pages_window, win_end = sod_date + pages_window),
+    by = join_by(license_id, pages, between(poc_date, win_start, win_end))
+  ) |>
+  mutate(days_off = as.integer(poc_date - sod_date)) |>
+  slice_min(abs(days_off), n = 1, with_ties = FALSE, by = c(license_id, poc_date)) |>
+  left_join(sods_with_poc |> mutate(sod_has_poc = TRUE), by = join_by(license_id, sod_date)) |>
+  mutate(sod_has_poc = coalesce(sod_has_poc, FALSE)) |>
+  select(license_id, inspection_date = poc_date, pages_match_sod_date = sod_date,
+         pages_match_sod_type = sod_type, pages_match_days = days_off,
+         pages_match_sod_url = sod_url, sod_has_poc)
+
+missing_sod <- missing_sod |>
+  select(-any_of(names(page_matches)[-(1:2)])) |>
+  left_join(page_matches, by = join_by(license_id, inspection_date)) |>
+  mutate(likely_date_error = !is.na(pages_match_sod_date))
+
+count(missing_sod, likely_date_error, sod_has_poc)
+
+missing_sod |>
+  filter(likely_date_error) |>
+  select(license_id, ccn_number, inspection_type, inspection_date, pages,
+         pages_match_sod_date, pages_match_sod_type, pages_match_days, sod_has_poc)
+
+```
