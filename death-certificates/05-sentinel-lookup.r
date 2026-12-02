@@ -3,9 +3,9 @@ library(tidyverse)
 library(here)
 
 
-# every code on the ICF deaths, with its description, from 03-cause-code-list.qmd
+# every code on the ICF deaths, with its description, from 04-cause-code-list.qmd
 death_codes <-
-  readRDS(here("death-certificates/processed/03-cause-code-list.RDS")) |>
+  readRDS(here("death-certificates/processed/04-cause-code-list.RDS")) |>
   select ( code, description)
 
 
@@ -14,7 +14,7 @@ death_codes <-
 #   0 = Baseline   - lifelong / congenital condition the person lived with (e.g., the disability itself)
 #   1 = Expected   - chronic disease, cancer or end-of-life process not usually tied to day-to-day care
 #   2 = Vigilance  - condition where good monitoring and timely treatment often change the outcome
-#   3 = Focused review - red flag: commonly linked to lapses in supervision, feeding, hydration, skin care or safety
+#   3 = Review further - commonly linked to lapses in supervision, feeding, hydration, skin care or safety
 # Levels flag records for a closer look. They are not findings of neglect.
 
 sentinel_defs <- tribble(
@@ -806,7 +806,7 @@ sentinel_lookup <-
   select ( code, description, short_label, plain_language_definition, care_focus_area, sentinel_level)
 
 
-saveRDS(sentinel_lookup, here("death-certificates/processed/04-sentinel-lookup.RDS"))
+saveRDS(sentinel_lookup, here("death-certificates/processed/05-sentinel-lookup.RDS"))
 
 # should be empty -- any codes here need a definition added above
 sentinel_lookup |> filter ( is.na(sentinel_level) | is.na(short_label))

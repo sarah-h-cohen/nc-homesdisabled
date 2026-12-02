@@ -50,7 +50,7 @@ level_labels <- c (
 )
 
 deaths <-
-  readRDS ( here ( "death-certificates/processed/05-deaths-coded.RDS")) |>
+  readRDS ( here ( "death-certificates/processed/06-deaths-coded.RDS")) |>
   mutate (
     # government deaths have no facility name; use the owner
     `Facility Name` = if_else ( df_source == "Gov", "North Carolina", `Facility Name`),
@@ -61,7 +61,7 @@ deaths <-
   )
 
 causes <-
-  readRDS ( here ( "death-certificates/processed/05-causes-coded.RDS")) |>
+  readRDS ( here ( "death-certificates/processed/06-causes-coded.RDS")) |>
   left_join ( select ( deaths, death_id, group), join_by ( death_id))
 
 ```
@@ -187,7 +187,7 @@ review_areas <-
   summarise ( review_areas = paste ( unique ( care_focus_area), collapse = "; "))
 
 uc_labels <-
-  readRDS ( here ( "death-certificates/processed/04-sentinel-lookup.RDS")) |>
+  readRDS ( here ( "death-certificates/processed/05-sentinel-lookup.RDS")) |>
   select ( uc = code, uc_label = short_label)
 
 level_3 <-
@@ -329,7 +329,7 @@ write_xlsx (
   list (
     Deaths        = deaths_sheet,
     Causes        = causes_sheet,
-    `Code lookup` = readRDS ( here ( "death-certificates/processed/04-sentinel-lookup.RDS")),
+    `Code lookup` = readRDS ( here ( "death-certificates/processed/05-sentinel-lookup.RDS")),
     About         = about
   ),
   here ( "death-certificates/reports/icf-deaths-cause-coded.xlsx")

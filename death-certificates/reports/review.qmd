@@ -49,7 +49,7 @@ level_labels <- c (
 )
 
 deaths <-
-  readRDS ( here ( "death-certificates/processed/05-deaths-coded.RDS")) |>
+  readRDS ( here ( "death-certificates/processed/06-deaths-coded.RDS")) |>
   mutate (
     # government deaths have no facility name; use the owner
     `Facility Name` = if_else ( df_source == "Gov", "North Carolina", `Facility Name`),
@@ -59,7 +59,7 @@ deaths <-
   )
 
 causes <-
-  readRDS ( here ( "death-certificates/processed/05-causes-coded.RDS"))
+  readRDS ( here ( "death-certificates/processed/06-causes-coded.RDS"))
 
 ```
 
@@ -136,7 +136,7 @@ review_areas <-
   summarise ( review_areas = paste ( unique ( care_focus_area), collapse = "; "))
 
 uc_labels <-
-  readRDS ( here ( "death-certificates/processed/04-sentinel-lookup.RDS")) |>
+  readRDS ( here ( "death-certificates/processed/05-sentinel-lookup.RDS")) |>
   select ( uc = code, uc_label = short_label)
 
 level_3 <-
@@ -239,7 +239,7 @@ htmltools::div (
 
 
 ```{r}
-cods <- readRDS(here("death-certificates/processed/04-sentinel-lookup.RDS"))
+cods <- readRDS(here("death-certificates/processed/05-sentinel-lookup.RDS"))
 
 
 cods |>   

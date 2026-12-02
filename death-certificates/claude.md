@@ -37,21 +37,21 @@ current when adding or renaming a program or output.
 - Programs are numbered in run order (`01-` to `06-`). Every file a
   program writes goes in `processed/` and starts with that program's
   number. Lowercase, hyphens, `.RDS`, and `here()` paths from the repo root.
-- Key files: `04-sentinel-lookup.r` (builds `processed/04-sentinel-lookup.RDS`),
-  `05-code-deaths.qmd` (builds `processed/05-deaths-coded.RDS`, one row
+- Key files: `05-sentinel-lookup.r` (builds `processed/05-sentinel-lookup.RDS`),
+  `06-code-deaths.qmd` (builds `processed/06-deaths-coded.RDS`, one row
   per death), `reports/firstpass.qmd` (team report)
 - `reports/review.qmd` is the firstpass report for an outside reader, with no group comparisons or names and `death_id` in a hidden column.
 - `data/`: statewide death files and original NC DHHS downloads, kept
   under their original names. In `data/cod-codes/`, only
   `allvalid2023-detailed-titles-headings.xlsx` and `icd10cm_order_2025.txt`
-  are used (by `03-cause-code-list.qmd`); ignore the rest.
+  are used (by `04-cause-code-list.qmd`); ignore the rest.
 - `archive/`: retired programs; paths not updated. `scratch/`: examples and notes.
 
 ## R conventions
 
 - Use current tidyverse style, including the native pipe.
 - Prefer annotated Quarto documents to R scripts. Use scripts only to
-  separate long code that other files call (e.g., `04-sentinel-lookup.r`).
+  separate long code that other files call (e.g., `05-sentinel-lookup.r`).
 - Prefer simplicity to elegance. This analysis won't be repeated, so
   efficiency and error handling matter less than simple solutions.
 - For report tables, prefer gt or reactable with the NYT themes from
@@ -62,8 +62,11 @@ current when adding or renaming a program or output.
 ## Sentinel levels
 
 Each ICD-10 code has a sentinel level: 0 baseline, 1 expected,
-2 vigilance, 3 focused review (a LeDeR term; death review committees would want to look
-for systemic breakdowns). Level 3 deaths are all reviewed. The
+2 vigilance, 3 review further (deaths that deserve a closer look for
+breakdowns in care). Level 3 deaths are all reviewed. In reports, call
+level 3 "Review further" and the sentinel level "review level", and use
+plain language rather than medical jargon or specialists' terms: neither
+of us is a doctor or epidemiologist. Codes can go in parentheses. The
 per-certificate rollup takes the highest level and adds flag_* columns.
 
 Not yet done: rules for combining less-serious codes that matter

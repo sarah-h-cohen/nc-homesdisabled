@@ -1,0 +1,324 @@
+---
+title: "Workbook for the expert reviewer"
+format: html
+---
+
+I edited the spreadsheet and saved it as `nyt-icf-death-review.xlsx`, so this won't overwrite anything. 
+
+Builds `reports/expert-review-workbook.xlsx` for the outside expert reviewer. Run the chunks; there's no need to render this file.
+
+Four sheets:
+
+1. `deaths`: one row per death
+2. `cod codes`: every cause-of-death code on the deaths, with its review level
+3. `facility summary`: one row per facility
+4. `definitions`: review levels, flags, every column, and processing notes
+
+The workbook includes names, so it's in `.gitignore`. Don't commit it.
+
+The reviewer is an expert in death coding and death reviews, so the definitions skip what those mean and explain what we did.
+
+```{r}
+#| label: setup
+
+pacman::p_load(tidyverse, openxlsx2, here)
+
+i_am("death-certificates/reports/expert-review-workbook.qmd")
+
+```
+
+```{r}
+#| label: load-data
+
+deaths <- readRDS(here("death-certificates/processed/06-deaths-coded.RDS"))
+causes <- readRDS(here("death-certificates/processed/06-causes-coded.RDS"))
+codes  <- readRDS(here("death-certificates/processed/05-sentinel-lookup.RDS"))
+
+```
+
+## Sheet 1: deaths
+
+Every cause on the record in record-axis order, with its short label and review level, so the reviewer can read a record without looking up codes.
+
+```{r}
+#| label: causes-listed
+
+causes_listed <-
+  causes |>
+  arrange ( death_id, order) |>
+  summarise (
+    causes_listed = paste0 ( rac, " ", short_label, " (", sentinel_level, ")", collapse = "; "),
+    level_3_care_areas = paste ( unique ( care_focus_area[sentinel_level == 3]), collapse = "; "),
+    .by = death_id
+  )
+
+```
+
+Flags and `needs_review` show as Y or blank, which is easier to scan and filter than TRUE/FALSE.
+
+Reorder or drop columns by moving or deleting lines in the `select()`. Update the `deaths` rows on the definitions sheet to match.
+
+```{r}
+#| label: deaths-sheet
+
+yes_blank <- function(x) if_else ( x, "Y", "")
+
+deaths_sheet <-
+  deaths |>
+  left_join ( causes_listed, join_by ( death_id)) |>
+  mutate (
+    across ( c ( manner, autop, referred, autopf), as.character),
+    across ( c ( starts_with ( "flag_"), needs_review), yes_blank),
+    death_id = as.character ( death_id),
+    ccn = unname ( ccn)
+  ) |>
+  select (
+    death_id,
+    decedent_name,
+    dod,
+    age = age_value,
+    manner,
+    autopsy = autop,
+    autopsy_findings_used = autopf,
+    me_referred = referred,
+    death_county = countytext_d,
+    place_of_death = dinsti,
+    acme_uc,
+    record_axis_codes = rac,
+    uc_description,
+    uc_review_level = uc_level,
+    max_review_level = max_level,
+    max_level_codes = top_codes,
+    max_level_labels = top_labels,
+    how_injury_occurred = howinj,
+    causes_listed,
+    needs_review,
+    flag_terminal_context,
+    flag_infection_swallow,
+    flag_seizure_pneumonia,
+    flag_bowel_unexplained,
+    flag_seizure_sudden,
+    flag_ill_defined_only,
+    flag_disability_only,
+    flag_assault_sequela,
+    owner,
+    ccn,
+    facility = provider_name,
+    facility_city = provider_city,
+    certified_beds,
+    residence_city = citytext_r,
+    residence_county = countytext_r,
+    death_city = citytext_d
+    
+  ) |>
+  arrange ( ccn, dod)
+
+```
+
+## Sheet 2: cod codes
+
+The coding lookup, renamed for the reviewer: "sentinel level" is called `review_level` here. `n_deaths` is the number of deaths with the code anywhere on the record.
+
+```{r}
+#| label: codes-sheet
+
+code_counts <-
+  causes |>
+  distinct ( death_id, rac) |>
+  count ( rac, name = "n_deaths")
+
+codes_sheet <-
+  codes |>
+  left_join ( code_counts, join_by ( code == rac)) |>
+  select ( code, description, short_label, plain_language_definition, care_focus_area,
+           review_level = sentinel_level, n_deaths) |>
+  arrange ( desc ( review_level), code)
+
+```
+
+## Sheet 3: facility summary
+
+One row per facility. Most homes have six beds and only one or two deaths, so this sticks to counts rather than percentages. `deaths_per_10_beds` is for the whole period and uses today's certified beds.
+
+This works from the full coded deaths rather than the deaths sheet, so it doesn't break when columns are dropped from that sheet.
+
+```{r}
+#| label: facility-sheet
+
+# "Swallowing/Aspiration (3); Injury/Supervision (1)"
+area_counts <- function(areas) {
+  areas <- unlist ( str_split ( areas[areas != ""], "; "))
+  if ( length ( areas) == 0) return ( "")
+  tibble ( a = areas) |>
+    count ( a, sort = TRUE) |>
+    with ( paste0 ( a, " (", n, ")", collapse = "; "))
+}
+
+facility_sheet <-
+  deaths |>
+  left_join ( causes_listed, join_by ( death_id)) |>
+  mutate ( ccn = unname ( ccn), facility = provider_name, facility_city = provider_city) |>
+  summarise (
+    deaths = n(),
+    deaths_per_10_beds = round ( deaths / first ( certified_beds) * 10, 1),
+    first_death = min ( dod),
+    last_death = max ( dod),
+    median_age = median ( age_value),
+    under_18 = sum ( age_value < 18),
+    level_3 = sum ( max_level == 3),
+    level_2 = sum ( max_level == 2),
+    level_1 = sum ( max_level == 1),
+    level_0 = sum ( max_level == 0),
+    needs_review = sum ( needs_review),
+    terminal_context = sum ( flag_terminal_context),
+    not_natural = sum ( manner != "N - Natural"),
+    autopsied = sum ( autop == "Y - Yes", na.rm = TRUE),
+    me_referred = sum ( referred == "Y - Yes", na.rm = TRUE),
+    level_3_care_areas = area_counts ( level_3_care_areas),
+    .by = c ( owner, ccn, facility, facility_city, certified_beds)
+  ) |>
+  arrange ( desc ( deaths), facility)
+
+```
+
+## Sheet 4: definitions
+
+Review levels, flags, the columns on each sheet, and how the data was put together.
+
+```{r}
+#| label: definitions
+
+levels_defs <- tribble(
+  ~name, ~definition,
+  "How levels work", "Each cause-of-death code has one review level, assigned by the project team, wherever it appears on the record. Record-axis codes   begin with the underlying cause of death, but the order of subsequent codes is determined by a WHO algorithm applied to the original death certificates, so we don't have information on the particular sequence of events the way we would with the original death certificate. `max_review_level` is the highest level among all codes on the record. These levels are used to determine which deaths require further reporting. The levels, short labels, plain-language definitions and care areas were drafted with help from Claude (an AI model) and reviewed by the project team.",
+  "0 Baseline", "Lifelong conditions the person lived with, mostly present from birth: intellectual disability, cerebral palsy, paralysis, Down syndrome and other genetic or birth conditions, problems around the time of birth, blindness and hearing loss. They appear on most records and describe the person rather than the death.",
+  "1 Expected", "Long-term illnesses and conditions of aging that usually run their course regardless of day-to-day care: cancer, heart disease, stroke, long-term kidney and lung disease, diabetes, dementia, epilepsy, and general symptoms that don't point to a cause.",
+  "2 Vigilance", "Conditions where close watching and quick treatment might change the outcome: blood infections (sepsis) and other infections, including pneumonia, urinary tract infections, flu and COVID-19; trouble swallowing; seizures; blocked or stalled bowels; sudden breathing or kidney failure; blood clots; weight loss and wasting; problems with medical procedures and devices such as breathing and feeding tubes; the heart stopping with no cause given; and lasting effects of earlier injuries.",
+  "3 Review further", "Conditions that could be linked to lapses in care or safety: pneumonia from breathing in food, drink or vomit (J690, W78); choking (T178, T179, W79, W80); malnutrition (E43, E46); dehydration (E86, E870); bedsores (L89x); constipation and a badly swollen colon (K590, K593); falls, broken bones and other injuries; suffocation; drowning; dangerously low body temperature and cold exposure; poisoning and overdose; lasting effects of an assault (Y871); and cause of death unknown (R99). Every level 3 death gets a closer look."
+)
+
+flag_defs <- tribble(
+  ~name, ~definition,
+  "About the flags", "Flags mark combinations of codes that matter together but not alone. Codes are written as they appear in the data, without periods; an x stands for any last character. Flags look only at which codes are on the record, not their order.",
+  "needs_review", "Y when the death has any flag other than flag_terminal_context and its max_review_level is below 3. Level 3 deaths all get a closer look anyway, so they aren't marked here.",
+  "flag_terminal_context", "A level 3 death whose underlying cause is a terminal illness (cancer, any C code; dementia, F01, F03, G30; Parkinson's, G20; MS, G35; ALS or other motor neuron disease, G122; end-stage kidney disease, N185; liver failure or cirrhosis, K72, K746), and whose only level 3 codes are ones that often come near the end of life: pneumonia from breathing in food or liquid (J690), malnutrition (E43, E46), dehydration (E86, E870) or bedsores (L89x). This flag lowers concern rather than raising it; the death stays at level 3 and doesn't count toward needs_review. Choking, falls, injuries, cold exposure and poisoning never get this flag.",
+  "flag_infection_swallow", "A blood infection (sepsis, A41x) or pneumonia (J10x to J18x, J69x) along with a sign that swallowing was risky: trouble swallowing (R13), cerebral palsy (G80x), severe or profound intellectual disability (F72, F73), paralysis of both arms and both legs (G824, G825), or vomiting (R11). The infection may have started with a swallowing problem.",
+  "flag_seizure_pneumonia", "Epilepsy (G40x) or seizures (R568) along with pneumonia (J10x to J18x, J69x). This could indicate that pneumonia came from something breathed during a seizure.",
+  "flag_bowel_unexplained", "A blocked or stalled bowel (K56x) or another problem with how the bowel moves (K598), with nothing on the record to explain it: no cancer (C), hernia (K40 to K43, K45, K46), loss of blood supply to the bowel (K55x), blockage after surgery (K913) or problem with a surgical opening such as a feeding tube or colostomy (Y83x).",
+  "flag_seizure_sudden", "Epilepsy (G40x) or seizures (R568) along with sudden cardiac death (I461), the heart stopping (I469), cause unknown (R99) or breathing stopping (R092). May point to a sudden death from epilepsy, or a seizure no one saw.",
+  "flag_ill_defined_only", "Sudden cardiac death (I461), the heart stopping (I469) or cause unknown (R99), with nothing else on the record except lifelong (level 0) conditions. The record doesn't say why the person died.",
+  "flag_disability_only", "Every code on the record is a lifelong condition (level 0) or epilepsy (G40x). Nothing on the record says why the person died ( with epilepsy, it may point to a seizure-related death)",
+  "flag_assault_sequela", "Lasting effects of an assault (Y871) anywhere on the record. In this data these deaths are coded homicide. We think these all came from an injury that occurred before the person lived in the facility, but we're not sure."
+)
+
+deaths_cols <- tribble(
+  ~name, ~definition,
+  "death_id", "Unique identifier for this record set: date of death, decedent's last and first names, and date of birth (YYYYMMDD_LAST_FIRST_YYYYMMDD). Use it to find the record in the raw file. (There are duplicates in the statewide file, but not here)",
+  "decedent_name", "Combined from the parts of the name recorded in the original data",
+  "dod, dob", "Dates of death and birth, combined from month, day and year in the original data. ",
+  "age", "Age at death in years. Recoded as 0 if the original record showed age in something less than years",
+  "owner", "Owner or operator of the facility, as identified by the project team. NC Government is the three state developmental centers.",
+  "ccn", "CMS certification number of the ICF/IID ",
+  "facility, facility_city, certified_beds", "Provider name, city and certified beds from the CMS provider list (QCOR).",
+  "residence_city, residence_county", "Decedent's residence from text representation in the data",
+  "place_of_death, death_city, death_county", "Place of death (institution name as written in the data), city and county.",
+  "manner, autopsy, autopsy_findings_used, me_referred", "Manner of death, whether an autopsy was performed, whether autopsy findings were available to complete the cause of death, and whether the death was referred to the medical examiner. Codes were translated to labels.",
+  "how_injury_occurred", "Free-text description of how the injury occurred. Filled in only for injury deaths.",
+  "acme_uc, uc_description", "ACME underlying cause, and our description of what that means. There was a column for a manually entered underlying cause, but it was always the same in the few places it was filled out",
+  "uc_review_level", "NYT review level of the underlying cause.",
+  "max_review_level", "NYT highest review level among all codes on the record. This is the death's level.",
+  "max_level_codes, max_level_labels", "The codes at the death's highest level, and their short labels.",
+  "level_3_care_areas", "Care areas of the level 3 codes on the record (see the cod codes sheet).",
+  "n_causes", "Number of record-axis codes.",
+  "record_axis_codes", "All record-axis codes, in the order on the certificate.",
+  "causes_listed", "Each record-axis code in order, with its short label and review level in parentheses.",
+  "needs_review, flag_*", "Y or blank. See the flag definitions above."
+)
+
+codes_cols <- tribble(
+  ~name, ~definition,
+  "code", "Cause-of-death code as it appears in the record-axis field, without the period.",
+  "description", "NCHS death code descriptions when available; ICD-10-CM 2025 title when not",
+  "short_label", "Short plain-English label used in the deaths sheet (AI-generated and human reviewed).",
+  "plain_language_definition", "Plain-English explanation written for non-medical readers. (AI-generated and human reviewed)",
+  "care_focus_area", "Area of care that would be expected to monitor or prevent the condition, such as Swallowing/Aspiration, Skin Care/Wound or Seizure Management. (AI-generated and human reviewed)",
+  "review_level", "0 to 3. See the review level definitions above. (AI-assisted)",
+  "n_deaths", "Number of deaths in this data with the code anywhere on the record."
+)
+
+facility_cols <- tribble(
+  ~name, ~definition,
+  "deaths_per_10_beds", "Deaths per 10 current certified beds over the whole period. Rough: bed counts may have changed.",
+  "first_death, last_death", "Earliest and latest date of death.",
+  "median_age, under_18", "Median age at death, and deaths under age 18.",
+  "level_3, level_2, level_1, level_0", "Deaths by max_review_level.",
+  "needs_review, terminal_context", "Deaths with needs_review, and deaths with flag_terminal_context.",
+  "not_natural", "Deaths with any manner other than natural (accident, suicide, homicide, pending or could not be determined).",
+  "autopsied, me_referred", "Deaths with an autopsy, and deaths referred to the medical examiner."
+)
+
+notes <- tribble(
+  ~name, ~definition,
+  "Deaths included", glue::glue("{nrow(deaths_sheet)} deaths of ICF/IID residents in North Carolina, {format(min(deaths_sheet$dod), '%B %e, %Y')} to {format(max(deaths_sheet$dod), '%B %e, %Y')}, picked out by hand by the project team from the state death file using lists of facilities by owner. The list may be missing some deaths; a systematic search by address is planned."),
+  "Source data", "N.C. death file, 2020 onward, NC Vital Statistics office. (NYT was provided a copy from the News and Observer, which had access to the public record and permission to share). The original record layout and these deaths as originally shown are provided in a separate workbook. ",
+  "Facility list", "CMS Quality, Certification and Oversight Reports (QCOR) list of certified ICF/IID providers in North Carolina.",
+  "Facility summary", "Calculated from the same data as the deaths sheet. It's a table of values, not formulas, so it won't update if the deaths sheet is edited."
+)
+
+definitions_sheet <-
+  bind_rows (
+    "Review levels" = levels_defs,
+    "Flags" = flag_defs,
+    "Columns: deaths" = deaths_cols,
+    "Columns: cod codes" = codes_cols,
+    "Columns: facility summary" = facility_cols,
+    "Processing notes" = notes,
+    .id = "section"
+  )
+
+```
+
+## Write the workbook
+
+Arial throughout, bold headers with filters and frozen header rows, wrapped text in the long columns.
+
+```{r}
+#| label: write-workbook
+
+# add a sheet with a bold, filtered, frozen header row
+add_sheet <- function(wb, sheet, df, widths, wrap_cols = character()) {
+  wb <- wb |>
+    wb_add_worksheet ( sheet) |>
+    wb_add_data ( sheet, df, na.strings = "") |>
+    wb_add_font ( sheet, dims = wb_dims ( x = df, select = "col_names"), name = "Arial", size = 10, bold = TRUE) |>
+    wb_add_filter ( sheet, rows = 1, cols = seq_along ( df)) |>
+    wb_freeze_pane ( sheet, first_row = TRUE) |>
+    wb_set_col_widths ( sheet, cols = seq_along ( df), widths = widths)
+  for ( col in wrap_cols) {
+    wb <- wb_add_cell_style ( wb, sheet, dims = wb_dims ( x = df, cols = col), wrap_text = TRUE, vertical = "top")
+  }
+  wb
+}
+
+# wide columns for long text, narrow for everything else
+col_widths <- function(df, wide = character(), wide_width = 50) {
+  if_else ( names ( df) %in% wide, wide_width, pmax ( 8, pmin ( 22, nchar ( names ( df)) + 2)))
+}
+
+wb <-
+  wb_workbook () |>
+  wb_set_base_font ( font_name = "Arial", font_size = 10) |>
+  add_sheet ( "deaths", deaths_sheet,
+              widths = col_widths ( deaths_sheet, wide = c ( "causes_listed", "place_of_death", "uc_description", "max_level_labels", "level_3_care_areas"), wide_width = 40)) |>
+  add_sheet ( "cod codes", codes_sheet,
+              widths = col_widths ( codes_sheet, wide = c ( "description", "plain_language_definition", "short_label")),
+              wrap_cols = c ( "description", "plain_language_definition")) |>
+  add_sheet ( "facility summary", facility_sheet,
+              widths = col_widths ( facility_sheet, wide = c ( "level_3_care_areas", "facility", "owner"), wide_width = 35)) |>
+  add_sheet ( "definitions", definitions_sheet,
+              widths = c ( 22, 34, 100),
+              wrap_cols = c ( "name", "definition"))
+
+wb_save ( wb, here("death-certificates/reports/expert-review-workbook.xlsx"), overwrite = TRUE)
+
+```

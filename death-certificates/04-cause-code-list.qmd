@@ -3,7 +3,7 @@ title: "Cause-of-death code list"
 format: html
 ---
 
-Builds the list of every cause-of-death code that appears on the ICF deaths, with a description for each one. `04-sentinel-lookup.r` reads this list and adds the sentinel levels.
+Builds the list of every cause-of-death code that appears on the ICF deaths, with a description for each one. `05-sentinel-lookup.r` reads this list and adds the sentinel levels.
 
 Neither the NCHS list nor the ICD-10 list covers all of the codes on our deaths, so this combines them. It uses the ICD-10 description when there is one and the NCHS description otherwise. The ICD-10 file also supplies the group each code falls under (`master_code`, `master_desc`).
 
@@ -14,7 +14,7 @@ This replaces the earlier route through `archive/cod-nhcs-icd10-codes.qmd`, `arc
 
 pacman::p_load(tidyverse, readxl, here)
 
-i_am("death-certificates/03-cause-code-list.qmd")
+i_am("death-certificates/04-cause-code-list.qmd")
 
 ```
 
@@ -84,8 +84,8 @@ cause_code_list <-
   nchs_codes |>
   full_join ( icd10_codes, join_by ( code)) |>
   inner_join ( icf_codes, join_by ( code == rac)) |>
-  mutate ( description = coalesce ( icd_desc, nchs_desc)) |>
-  select ( code, description, master_code, master_desc, n) |>
+  mutate ( description = coalesce ( nchs_desc, icd_desc)) |>
+  select ( code, description, n) |>
   arrange ( code)
 
 ```
@@ -103,6 +103,6 @@ icf_codes |>
 ```{r}
 #| label: save
 
-saveRDS(cause_code_list, here("death-certificates/processed/03-cause-code-list.RDS"))
+saveRDS(cause_code_list, here("death-certificates/processed/04-cause-code-list.RDS"))
 
 ```

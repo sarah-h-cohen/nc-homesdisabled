@@ -230,7 +230,7 @@ cleanup_deaths |>
 ```
 
 
-There are 9 duplicated death_id columns. Most of these look like they are actually duplicated death certificates.  I'm not worrying about it. (Only one or two look like it's possible they are twins ("BABY") who were born and died at the same time). These won't a
+There are 9 duplicated death_id columns. Most of these look like they are actually duplicated death certificates.  I'm not worrying about it. (Only one or two look like it's possible they are twins ("BABY") who were born and died at the same time). These won't affect anything I'm working on.
 
 
 4. Race and Hispanic origin recoding
@@ -242,6 +242,8 @@ To recode:
 * Combine the race codes into the major groups. These are the race1 through race15 (the non-literal ones). It appears that they have already been coded as the race code when it's a literal. For example all of the ones that have a Native American literal also have Native American as "Y" . The major groups are:  race1 = white, race2= black, race3 = Native American or Alaska Native, race4-10 are Asian, race11-race14 are NHOPI . (Hawiian and Pacific Islander). race15 is unknown.  Each major group is 1 or 0 
 
 * To create the race code, anyone with sum of > 1 is multiracial; anyone with sum of 0 is unknown; otherwise, use the race
+
+* Do the same thing for the Hispanic / non-Hispanic coding. 
 
 ```{r}
 #| label: create-race-collapse
@@ -324,7 +326,7 @@ cleanup_deaths <- cleanup_deaths |>
 
 ## Apply code translations 
 
-Import the lookup tables that I saved in the program `all_death_files/certificates-translation-codes.R`, which is saved as `death-cert-translation-codes-2020.RDS`
+Import the lookup tables that I saved in the program `data/all_death_files/certificates-translation-codes.R`, which is saved as `death-cert-translation-codes-2020.RDS`
 This is a list of named vectors, with the name of the column as the name of the list item. 
 
 ```{r}

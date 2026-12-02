@@ -1,5 +1,5 @@
 ---
-title: "Untitled"
+title: "Combine deaths from Google drive"
 format: html
 ---
 
@@ -11,7 +11,6 @@ Take Malena's list of deaths that she's already identified , combine them and ma
 
 
 pacman::p_load("here", "tidyverse", "googlesheets4", "lubridate", "janitor")
-
 here::i_am("death-certificates/02-icf-deaths.qmd")
 
 ```
@@ -61,45 +60,24 @@ where_list <- combined_list |> distinct ( death_id) |> pull()
 
 (this list is the same number of rows as the spreadsheet so there are no duplicates)
 
-Connect to the death database and extract just those death IDs from our larger 2020-forward death certificates data.
+## Match to death certificates
 
-```{r}
-#| label: connect-to-certs
+This is slightly different than what I'd given Malena before. I can ask her if this is a problem, but I'll save it out as a different dataset anyway. (She is copying from the original death certificate database)
 
-library(duckdb)
-con <- duckdb::dbConnect( duckdb(), here("death-certificates/data/deaths2020up.duckdb"))
-# dbListTables(con)
-
-```
-
-
-
+Make sure to keep here the columns that we need further down the chain 
 
 ```{r}
 #| label: extract-matching-certs
 
-all_deaths <- dbGetQuery( con, 
-      glue::glue_sql ("SELECT * FROM deaths_from2020 WHERE death_id IN ({where_list*}) ",
-                  .con = con)
-) |> 
-  select ( death_id, dod, dob, manner, lname, gname, stnum_r:zip9_r, 
-           dplace, dinsti, address_d:zip9_d, countytext_d, man_uc:autop ,  howinj)  
+
+all_deaths <- readRDS(here("death-certificates/data/deaths_cleaned_2020_to_2026.RDS")) |> 
+  select ( death_id, dod, dob, age_value, manner, decedent_name, res_street, citytext_r, zip9_r, countytext_r, 
+           dinsti, death_street, citytext_d, zip9_d, countytext_d, manner:autopf, howinj) 
 
 
 ```
 
-(make sure to disconnect from the database and shut it down)
-
-```{r}
-#| label: disconnect-certs
-
-dbDisconnect(con, shutdown=TRUE)
-rm ( con)
-
-```
-
-Now I can link them back to where it happened
-
+Put them together with the list of deaths we've id'd: 
 
 ```{r}
 #| label: join-to-certs
@@ -117,7 +95,9 @@ save this for later
 ```{r}
 #| label: save-icf-list
 
-saveRDS(deaths_working, here("death-certificates/processed/02-icf-deaths.RDS"))
+deaths_working |> 
+  rename ( facility = `Facility Name`, owner = `Facility Owner`) |> 
+  saveRDS( here("death-certificates/processed/02-icf-deaths.RDS"))
 
 
 ```
